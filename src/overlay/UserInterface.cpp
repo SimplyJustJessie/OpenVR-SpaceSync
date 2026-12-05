@@ -358,13 +358,13 @@ UserInterface::WindowAction UserInterface::RenderTitleBar()
 	DrawText(dl, F.semibold, 12.5f, ImVec2(px(14.0f), (h - ts.y) * 0.5f), P.textTitle, "SpaceSync");
 
 	{
-		static const char* kLangNames[3] = { "English", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E", "\xE4\xB8\xAD\xE6\x96\x87" };
+		static const char* kLangNames[4] = { "English", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E", "\xE4\xB8\xAD\xE6\x96\x87", "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4" };
 		float lx = px(14.0f) + ts.x + px(10.0f);
 		ImVec2 ds = TextSize(F.regular, 12.0f, "-");
 		DrawText(dl, F.regular, 12.0f, ImVec2(lx, (h - ds.y) * 0.5f), P.textFooter, "-");
 		lx += ds.x + px(10.0f);
 		sLangZoneMinX = lx - px(4.0f);
-		for (int i = 0; i < 3; i++)
+		for (int i = 0; i < 4; i++)
 		{
 			ImVec2 ns = TextSize(F.medium, 12.0f, kLangNames[i]);
 			char id[16];
@@ -383,7 +383,7 @@ UserInterface::WindowAction UserInterface::RenderTitleBar()
 			}
 			DrawText(dl, active ? F.semibold : F.medium, 12.0f, ImVec2(lx, (h - ns.y) * 0.5f), active ? P.textStrong : (langHovered ? P.textTitle : P.textFooter), kLangNames[i]);
 			lx += ns.x + px(8.0f);
-			if (i < 2)
+			if (i < 3)
 			{
 				ImVec2 ss = TextSize(F.regular, 12.0f, "|");
 				DrawText(dl, F.regular, 12.0f, ImVec2(lx, (h - ss.y) * 0.5f), P.textFooter, "|");
@@ -824,17 +824,19 @@ void UserInterface::RenderLighthouse()
 	VSpace(18.0f);
 
 	if (CheckboxRow("Basestation Management",
-		"SpaceSync connects to your basestations over Bluetooth to show and switch their power state. Turn this off if you manage your basestations with another tool.",
+		"SpaceSync connects to your basestations over Bluetooth LE to show and switch their power state. Turn this off if another tool (for example Oyasumi) already controls your basestations, or if the Bluetooth scanning interferes with other BLE devices such as a heart rate monitor used by HRtoOSC.",
 		&CalCtx.basestationManagement, maxW))
 	{
 		lighthouse::SetManaged(CalCtx.basestationManagement);
+		if (!CalCtx.basestationManagement)
+			lighthouse::SetAutoWake(false);
 		SaveProfile(CalCtx);
 	}
 
 	if (!CalCtx.basestationManagement)
 	{
 		VSpace(12.0f);
-		TextWrapped(F.regular, 12.5f, P.textDim, maxW, "Basestation management is off. SpaceSync does not connect to your basestations over Bluetooth.");
+		TextWrapped(F.regular, 12.5f, P.textDim, maxW, "Basestation management is off. SpaceSync does not scan for or connect to any Bluetooth LE devices, so it will not conflict with tools like Oyasumi or HRtoOSC.");
 		return;
 	}
 
@@ -1202,6 +1204,10 @@ void UserInterface::RenderSettings()
 	CheckboxRow("Enable Angular Velocity",
 		"Passes the tracker's angular velocity through to SteamVR. Off by default, it can cause issues with some devices.",
 		&CalCtx.enableAngularVelocity, colW);
+	if (CheckboxRow("Allow Same Tracking Space",
+		"Normally calibration requires the head tracker to come from a different tracking system than the headset. Turn this on if you want to use a lighthouse tracker as the head tracker for a lighthouse headset (e.g. Vive Tracker + Valve Index). Only enable this if you know what you are doing.",
+		&CalCtx.allowSameSpaceCalibration, colW))
+		SaveProfile(CalCtx);
 	CheckboxRow("Relative Calibration",
 		"Continuously re-aligns SLAM-tracked devices (controllers etc.) to the calibrated space by comparing the headset's SLAM pose with the tracker-driven pose.",
 		&CalCtx.continuousSync, colW);
@@ -1236,15 +1242,22 @@ void UserInterface::RenderSettings()
 		}
 		VSpace(6.0f);
 	}
-	if (CheckboxRow("Lock Base Stations",
-		"Keeps your base stations where they were when you calibrated. SteamVR sometimes moves base stations by mistake (for example after a tracker loses tracking or the headset wakes from standby), which makes your hands, feet or the whole view jump. Works in all modes. If you really move a base station, just calibrate again.",
-		&CalCtx.lockBaseStations, colW))
+	const char* lockHint = "Keeps your base stations where they were when you calibrated. SteamVR sometimes moves base stations by mistake (for example after a tracker loses tracking or the headset wakes from standby), which makes your hands, feet or the whole view jump. Works in all modes. If you really move a base station, just calibrate again.";
+	if (CalCtx.openHouse)
+	{
+		bool lockOff = false;
+		CheckboxRow("Lock Base Stations", lockHint, &lockOff, colW, false);
+		VSpace(6.0f);
+		Hint("OpenHouse is installed and takes care of your base stations itself, so Lock Base Stations is not needed and stays off.", colW);
+		VSpace(6.0f);
+	}
+	else if (CheckboxRow("Lock Base Stations", lockHint, &CalCtx.lockBaseStations, colW))
 	{
 		SendUniverseLock();
 		if (CalCtx.validProfile)
 			SaveProfile(CalCtx);
 	}
-	if (CalCtx.lockBaseStations)
+	if (CalCtx.lockBaseStations && !CalCtx.openHouse)
 	{
 		const auto& st = CalCtx.driverStatus;
 		VSpace(6.0f);
@@ -1475,7 +1488,18 @@ void UserInterface::RenderWizard()
 		// --- body ---
 		{
 			const bool hasMessage = (failed || (running && st == CalibrationState::Sampling && !lastLine.empty() && lastLine.find("samples") != std::string::npos));
-			float bodyH = px(34.0f + 44.0f + 20.0f + 19.0f + 26.0f + 3.0f + 30.0f) + (hasMessage ? px(10.0f + 12.0f) : 0.0f);
+
+			// Wrap the status/error line to the progress-bar band so long messages
+			// (e.g. "Calibration quality is too low, ...") stay on-screen.
+			const float wrapW = px(w - 48.0f);
+			ImFont* msgFont = F.regular;
+			const float msgFs = FontPx(12.0f);
+			float msgH = 0.0f;
+			if (hasMessage)
+				msgH = msgFont->CalcTextSizeA(msgFs, FLT_MAX, wrapW, loc::tr(lastLine.c_str())).y;
+
+			float bodyH = px(34.0f + 44.0f + 20.0f + 19.0f + 26.0f + 3.0f + 30.0f)
+				+ (hasMessage ? (px(10.0f) + msgH + px(12.0f)) : 0.0f);
 			ImVec2 p = ImGui::GetCursorScreenPos();
 			ImGui::Dummy(ImVec2(ww, bodyH));
 			float cx = p.x + ww * 0.5f;
@@ -1492,7 +1516,9 @@ void UserInterface::RenderWizard()
 			if (hasMessage)
 			{
 				y += px(10.0f);
-				DrawTextCentered(dl, F.regular, 12.0f, ImVec2(cx, y + px(6.0f)), failed ? P.danger : P.textDim, lastLine.c_str());
+				dl->AddText(msgFont, msgFs, ImVec2(bx0, std::floor(y + px(6.0f) + 0.5f)),
+					Col(failed ? P.danger : P.textDim), loc::tr(lastLine.c_str()),
+					nullptr, bx1 - bx0);
 			}
 		}
 

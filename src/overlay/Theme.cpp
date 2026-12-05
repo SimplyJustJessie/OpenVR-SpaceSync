@@ -70,27 +70,28 @@ namespace ui
 #ifdef _WIN32
 		const char* jaCandidates[] = { "C:\\Windows\\Fonts\\YuGothM.ttc", "C:\\Windows\\Fonts\\YuGothR.ttc", "C:\\Windows\\Fonts\\meiryo.ttc" };
 		const char* scCandidates[] = { "C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\msyhl.ttc", "C:\\Windows\\Fonts\\simhei.ttf" };
-		const int jaFaceIndex = 0, scFaceIndex = 0;
+		const char* koCandidates[] = { "C:\\Windows\\Fonts\\malgun.ttf", "C:\\Windows\\Fonts\\malgunsl.ttf" };
+		const int jaFaceIndex = 0, scFaceIndex = 0, koFaceIndex = 0;
 #else
 		// Noto Sans CJK ships every region in one collection: face 0 is
-		// Japanese, face 2 Simplified Chinese. Paths cover Arch, Debian/Ubuntu
-		// and Fedora.
-		const char* jaCandidates[] = {
+		// Japanese, 1 Korean, 2 Simplified Chinese. Paths cover Arch,
+		// Debian/Ubuntu and Fedora.
+		const char* notoCjk[] = {
 			"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
 			"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
 			"/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
 		};
-		const char* scCandidates[] = {
-			"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-			"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-			"/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
-		};
-		const int jaFaceIndex = 0, scFaceIndex = 2;
+		const auto& jaCandidates = notoCjk;
+		const auto& scCandidates = notoCjk;
+		const auto& koCandidates = notoCjk;
+		const int jaFaceIndex = 0, scFaceIndex = 2, koFaceIndex = 1;
 #endif
 		const char* jaFont = nullptr;
 		const char* scFont = nullptr;
+		const char* koFont = nullptr;
 		for (const char* p : jaCandidates) { FILE* f = fopen(p, "rb"); if (f) { fclose(f); jaFont = p; break; } }
 		for (const char* p : scCandidates) { FILE* f = fopen(p, "rb"); if (f) { fclose(f); scFont = p; break; } }
+		for (const char* p : koCandidates) { FILE* f = fopen(p, "rb"); if (f) { fclose(f); koFont = p; break; } }
 
 		ImFontConfig cjk;
 		cjk.MergeMode = true;
@@ -102,11 +103,14 @@ namespace ui
 		cjkJa.FontNo = jaFaceIndex;
 		ImFontConfig cjkSc = cjk;
 		cjkSc.FontNo = scFaceIndex;
+		ImFontConfig cjkKo = cjk;
+		cjkKo.FontNo = koFaceIndex;
 
 		auto addWithCjk = [&](const void* data, int size) {
 			ImFont* font = io.Fonts->AddFontFromMemoryCompressedTTF(data, size, base, &cfg);
 			if (jaFont) io.Fonts->AddFontFromFileTTF(jaFont, base, &cjkJa);
 			if (scFont) io.Fonts->AddFontFromFileTTF(scFont, base, &cjkSc);
+			if (koFont) io.Fonts->AddFontFromFileTTF(koFont, base, &cjkKo);
 			return font;
 		};
 
@@ -484,7 +488,7 @@ namespace ui
 		TextWrapped(F.regular, 12.0f, P.textDim, designWidth, text);
 	}
 
-	static bool OptionRow(const char* label, const char* hint, bool isRadio, bool on, float designWidth)
+	static bool OptionRow(const char* label, const char* hint, bool isRadio, bool on, float designWidth, bool enabled = true)
 	{
 		hint = loc::tr(hint);
 		const float box = px(16.0f);
@@ -502,8 +506,12 @@ namespace ui
 		ImGui::PushID(label);
 		ImGui::InvisibleButton("##row", ImVec2(w, h));
 		ImGui::PopID();
-		HoverHand();
-		bool clicked = ImGui::IsItemClicked();
+		bool clicked = false;
+		if (enabled)
+		{
+			HoverHand();
+			clicked = ImGui::IsItemClicked();
+		}
 
 		ImDrawList* dl = ImGui::GetWindowDrawList();
 		float cy = p.y + padY + labelSize.y * 0.5f;
@@ -526,10 +534,15 @@ namespace ui
 		{
 			ImVec2 b0(p.x, cy - box * 0.5f), b1(p.x + box, cy + box * 0.5f);
 			float r = px(3.0f);
-			if (on)
+			if (on && enabled)
 			{
 				dl->AddRectFilled(b0, b1, Col(P.accent), r);
 				DrawIcon(dl, Icon::Check, ImVec2((b0.x + b1.x) * 0.5f, cy), 11.0f, Col(P.textOnAccent), 1.8f);
+			}
+			else if (on)
+			{
+				dl->AddRectFilled(b0, b1, Col(P.checkBorder), r);
+				DrawIcon(dl, Icon::Check, ImVec2((b0.x + b1.x) * 0.5f, cy), 11.0f, Col(P.textDim), 1.8f);
 			}
 			else
 			{
@@ -539,7 +552,7 @@ namespace ui
 		}
 
 		float tx = p.x + box + gap;
-		DrawText(dl, F.regular, 13.0f, ImVec2(tx, p.y + padY), P.text, label);
+		DrawText(dl, F.regular, 13.0f, ImVec2(tx, p.y + padY), enabled ? P.text : P.textDim, label);
 		if (hint && *hint)
 			dl->AddText(F.regular, px(12.0f), ImVec2(tx, p.y + padY + labelSize.y + px(3.0f)), Col(P.textDim), hint, nullptr, px(textW));
 
@@ -547,9 +560,9 @@ namespace ui
 		return clicked;
 	}
 
-	bool CheckboxRow(const char* label, const char* hint, bool* value, float designWidth)
+	bool CheckboxRow(const char* label, const char* hint, bool* value, float designWidth, bool enabled)
 	{
-		bool clicked = OptionRow(label, hint, false, *value, designWidth);
+		bool clicked = OptionRow(label, hint, false, *value, designWidth, enabled);
 		if (clicked)
 			*value = !*value;
 		return clicked;
